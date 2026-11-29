@@ -165,6 +165,9 @@
   .clampHint { font-size: 11px; color: var(--ink-soft); text-align: right; cursor: pointer; margin-top: -2px; }
   .pcard > .code { font-size: 10px; margin-top: 2px; }
   .pcard > .caution { font-size: 11px; padding: 4px 8px; margin-top: 0; }
+  .cautionSoft { color: var(--ink-soft); font-size: 11px; margin-top: 4px; }
+  #updateBanner { position: fixed; left: 50%; transform: translateX(-50%); top: calc(8px + env(safe-area-inset-top, 0px)); z-index: 60; width: auto; margin: 0; padding: 10px 16px; border: none; border-radius: 999px; background: var(--accent); color: #fff; font-size: 14px; font-weight: 600; box-shadow: 0 4px 14px rgba(0,0,0,0.25); white-space: nowrap; }
+  .pcard > .cautionSoft { margin-top: 0; }
   .listTools { display: grid; gap: 6px; margin: 0 0 10px; }
   .quickChips { display: flex; flex-wrap: wrap; gap: 6px; }
   .quickChips button { margin: 0; padding: 6px 12px; font-size: 13px; border-radius: 999px; border: 1px solid var(--border); background: var(--paper); color: var(--ink); }
@@ -967,15 +970,21 @@ function thumbHtml(p) {
   return `<img class="thumb" src="${p.imageUrl}" alt="" loading="lazy" onerror="var c=this.closest('.pcard');if(c)c.classList.add('noimg');this.remove()">`;
 }
 
-// 確証度が high 以外（未設定含む）なら警告する
+// 確証度の表示（4ツール共通、2026-11-29 に2段階へ）：low・未設定の項目があれば ⚠（強い警告）、
+// medium だけなら控えめな「一部未確認」。どの項目かは CONFIDENCE_FIELDS（ツールごとに違う部分）で決める。
 function confidenceCaution(p) {
-  const lowConfidence = p.attributeConfidence !== 'high' || p.highlightConfidence !== 'high';
-  return lowConfidence
-    ? `<div class="caution">⚠ 情報の確証度が低めです。商品コード <span class="code">${escapeHtml(p.code)}</span> で現物のラベルをご確認ください</div>`
-    : '';
+  const level = (f) => (p[f] === 'high' || p[f] === 'medium' ? p[f] : 'low');
+  const labels = (lv) => CONFIDENCE_FIELDS.filter(([f]) => level(f) === lv).map(([, label]) => label).join('／');
+  const low = labels('low');
+  if (low) return `<div class="caution">⚠ 確証度の低い情報があります（${low}）。下記コードで現物のラベルをご確認ください</div>`;
+  const mid = labels('medium');
+  return mid ? `<div class="cautionSoft">一部未確認の情報があります（${mid}）</div>` : '';
 }
 
 // ---------- ツールごとに違う部分（ウイスキー） ----------
+
+// 確証度の表示で「どの情報が未確認か」の名前（confidenceCaution が使う）
+const CONFIDENCE_FIELDS = [['highlightConfidence', '説明文'], ['attributeConfidence', '産地・味わいなどの項目']];
 
 function currentCriteria() {
   return {
@@ -1623,10 +1632,32 @@ function startApp() {
   populateAdminLists();
 }
 
+// 新しい版の知らせ（4ツール共通、2026-11-29）：公開を更新すると sw.js が変わり、新しい Service Worker が
+// すぐ入れ替わる（skipWaiting＋clients.claim）。開いている画面は古い版のままなので、帯を出してタップで読み込み直す。
+// iPhone のホーム画面アプリは開き直しても読み込み直さないことがあるため、画面に戻るたびに更新を確かめる。
+// 初めて開いたとき（それまで Service Worker がない）は帯を出さない。
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController) showUpdateBanner();
   });
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').then((reg) => {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') reg.update().catch(() => {});
+      });
+    }).catch(() => {});
+  });
+}
+
+function showUpdateBanner() {
+  if (document.getElementById('updateBanner')) return;
+  const b = document.createElement('button');
+  b.id = 'updateBanner';
+  b.type = 'button';
+  b.textContent = '新しい版があります。タップして更新';
+  b.addEventListener('click', () => location.reload());
+  document.body.appendChild(b);
 }
 
 initAuth();

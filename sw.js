@@ -2,7 +2,7 @@
 // アプリ本体（HTML/アイコン等）をキャッシュし、オフラインでも起動できるようにする。
 // Apps Script への同期リクエスト（他オリジン）はキャッシュ対象外で、通常通りネットワークに任せる。
 
-const CACHE_NAME = 'whisky-tool-vb2c5aa55d8';
+const CACHE_NAME = 'whisky-tool-v047778b8d1';
 const APP_SHELL = [
   './',
   './index.html',
@@ -13,7 +13,8 @@ const APP_SHELL = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL))
+    // 新しい版を確実に取り込むため、ブラウザのHTTPキャッシュを通さずに取り直す
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL.map((u) => new Request(u, { cache: 'reload' }))))
   );
   self.skipWaiting();
 });
