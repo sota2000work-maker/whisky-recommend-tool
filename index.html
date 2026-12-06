@@ -331,6 +331,10 @@ try {
           <div><b>国</b><div id="countryFields"></div></div>
           <div id="regionField"><b>地方（スコッチ）</b><div id="regionFields"></div></div>
         </fieldset>
+        <fieldset>
+          <legend>熟成年数 <span class="muted">（ⓘ をタップすると説明が見られます）</span></legend>
+          <div id="ageFields"></div>
+        </fieldset>
       </div>
     </details>
 
@@ -489,6 +493,35 @@ const PRICE_BANDS = [
 
 const COUNTRIES = ['スコットランド', 'アイルランド', 'アメリカ', '日本', 'カナダ', 'その他'];
 
+// 熟成年数の区切り（2026-12-06 第2弾）。年数は商品名の「12年」などから読む。名前に年数がない＝ノンエイジ
+const AGE_BANDS = [
+  { id: 'nas', label: 'ノンエイジ' },
+  { id: 'upto11', label: '11年以下' },
+  { id: '12to14', label: '12〜14年' },
+  { id: 'over15', label: '15年以上' },
+];
+// 商品名に年数がないが、ラベルに年数表記がある商品（JANコード → 年数）。12/6 に名前を目視で確認して決めた
+const AGE_OVERRIDES = {
+  '4589962991886': 10, // ベンリアック・ザ・オリジナル・テン（Aged 10 Years）
+  '5000267023601': 12, // ジョニーウォーカーブラック1L（12年）
+};
+
+// 年数（数）。4桁の数字（蒸留年・発売年）の一部ではない、1〜2桁の数字のすぐ後の「年」を読む。なければ null
+function ageOf(product) {
+  if (!product) return null;
+  if (Object.prototype.hasOwnProperty.call(AGE_OVERRIDES, product.code)) return AGE_OVERRIDES[product.code];
+  const m = String(product.name || '').match(/(?<![0-9０-９])([0-9]{1,2})\s*年/);
+  return m ? Number(m[1]) : null;
+}
+
+function ageBandForProduct(product) {
+  const age = ageOf(product);
+  if (age === null) return 'nas';
+  if (age <= 11) return 'upto11';
+  if (age <= 14) return '12to14';
+  return 'over15';
+}
+
 // 国 → 地方（スコットランド選択時のみ地方欄を表示する）
 const REGIONS_BY_COUNTRY = {
   スコットランド: ['スペイサイド', 'ハイランド', 'ローランド', 'アイラ', 'アイランズ', 'キャンベルタウン'],
@@ -549,6 +582,13 @@ function scoreProduct(product, criteria) {
     const matched = (product.servingStyles || []).some((s) => criteria.servingStyles.includes(s));
     if (matched) matchedCount++;
     breakdown.servingStyles = matched;
+  }
+
+  if (criteria.ageBandIds && criteria.ageBandIds.length > 0) {
+    totalCriteria++;
+    const matched = criteria.ageBandIds.includes(ageBandForProduct(product));
+    if (matched) matchedCount++;
+    breakdown.age = matched;
   }
 
   const score = totalCriteria === 0 ? 0 : matchedCount / totalCriteria;
@@ -618,6 +658,7 @@ function hasAnyCriteria(criteria) {
     || (criteria.regions && criteria.regions.length)
     || (criteria.flavors && criteria.flavors.length)
     || (criteria.servingStyles && criteria.servingStyles.length)
+    || (criteria.ageBandIds && criteria.ageBandIds.length)
   );
 }
 
@@ -1033,6 +1074,11 @@ const FLAVOR_GLOSSARY = {
   '力強い・重厚': 'アルコール度数の高さや原酒の骨太さからくる、飲みごたえのある濃厚な味わい。シェリー樽熟成やカスクストレングス（樽出し度数）のものに多いです。',
 };
 
+// 熟成年数の ⓘ（条件ボタン「ノンエイジ」）。学ぶタブの「熟成年数の表記とノンエイジ」と同じ文を使う（2026-12-06）
+const AGE_GLOSSARY = {
+  'ノンエイジ': 'ラベルの「12年」などは、瓶の中に使われている原酒のうち最も若いものの熟成年数です。12年表記なら、すべての原酒が12年以上熟成しています。年数を表示しないものは「ノンエイジ（NAS）」と呼ばれ、若い原酒の良さを活かしたり、年数にとらわれずに味を設計したりした銘柄です。品質が劣るという意味ではありません。スコッチの場合は、ノンエイジでも3年以上の熟成が法律で決められています。',
+};
+
 const REGION_GLOSSARY = {
   'スペイサイド': 'スコットランドで最も蒸留所が密集するエリア。りんごや洋梨のフルーティーさと、はちみつ・バニラの甘さを持つ、エレガントでバランスの良い味わいが主流です（グレンリベット、マッカラン等）。',
   'ハイランド': 'スコットランド北部の広大なエリアで、蒸留所ごとの個性差が大きいのが特徴。全体としては蜂蜜や麦芽の甘みとほのかな潮っぽさを持つものが多いです。',
@@ -1212,8 +1258,11 @@ async function initAuth() {
 
 // ---------- 用語集ポップアップ ----------
 
+// 用語集の説明（味わい・地方・熟成年数）。なければ undefined
+function glossaryDef(term) { return FLAVOR_GLOSSARY[term] || REGION_GLOSSARY[term] || AGE_GLOSSARY[term]; }
+
 function openGlossary(term) {
-  const def = FLAVOR_GLOSSARY[term] || REGION_GLOSSARY[term];
+  const def = glossaryDef(term);
   if (!def) return;
   document.getElementById('glossaryContent').innerHTML = `<h2>${escapeHtml(term)}</h2><p>${def}</p>`;
   document.getElementById('glossaryOverlay').classList.remove('hidden');
@@ -1224,7 +1273,7 @@ document.getElementById('glossaryCloseButton').addEventListener('click', () => {
 });
 
 function glossaryTagHtml(term, extraClass) {
-  const hasGlossary = FLAVOR_GLOSSARY[term] || REGION_GLOSSARY[term];
+  const hasGlossary = glossaryDef(term);
   const cls = 'tag' + (hasGlossary ? ' glossary' : '') + (extraClass ? ' ' + extraClass : '');
   const safeTerm = escapeHtml(term);
   return `<span class="${cls}" data-term="${safeTerm}">${safeTerm}${hasGlossary ? ' ⓘ' : ''}</span>`;
@@ -1245,7 +1294,7 @@ document.body.addEventListener('click', (e) => {
 function renderCheckboxGroup(containerId, name, values, withGlossary) {
   const container = document.getElementById(containerId);
   container.innerHTML = values.map((v) => {
-    const info = withGlossary && (FLAVOR_GLOSSARY[v] || REGION_GLOSSARY[v])
+    const info = withGlossary && glossaryDef(v)
       ? ` <span class="tag glossary" data-term="${v}" style="padding:1px 6px;">ⓘ</span>` : '';
     return `<label><input type="checkbox" name="${name}" value="${v}">${v}${info}</label>`;
   }).join('');
@@ -1256,6 +1305,7 @@ function initForm() {
   renderCheckboxGroup('countryFields', 'country', COUNTRIES);
   renderCheckboxGroup('flavorFields', 'flavor', FLAVOR_TAGS, true);
   renderCheckboxGroup('servingStyleFields', 'servingStyle', SERVING_STYLE_TAGS);
+  renderCheckboxGroup('ageFields', 'age', AGE_BANDS.map((b) => b.label), true);
 
   document.getElementById('countryFields').addEventListener('change', updateRegionField);
 }
@@ -1526,6 +1576,7 @@ function currentCriteria() {
     regions: getCheckedValues('region'),
     flavors: getCheckedValues('flavor'),
     servingStyles: getCheckedValues('servingStyle'),
+    ageBandIds: AGE_BANDS.filter((b) => getCheckedValues('age').includes(b.label)).map((b) => b.id),
   };
 }
 
@@ -2207,7 +2258,7 @@ const LEARN_SECTIONS = [
       },
       {
         term: '熟成年数の表記とノンエイジ',
-        body: 'ラベルの「12年」などは、瓶の中に使われている原酒のうち最も若いものの熟成年数です。12年表記なら、すべての原酒が12年以上熟成しています。年数を表示しないものは「ノンエイジ（NAS）」と呼ばれ、若い原酒の良さを活かしたり、年数にとらわれずに味を設計したりした銘柄です。品質が劣るという意味ではありません。スコッチの場合は、ノンエイジでも3年以上の熟成が法律で決められています。',
+        body: AGE_GLOSSARY['ノンエイジ'],
         talk: '年数は中に入っている一番若い原酒の年数なので、表示より長く熟成した原酒も入っています。',
       },
       {
