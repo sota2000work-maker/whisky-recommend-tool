@@ -149,6 +149,9 @@
   .cautionSoft { color: var(--ink-soft); font-size: 11px; margin-top: 4px; }
   #updateBanner { position: fixed; left: 50%; transform: translateX(-50%); top: calc(8px + env(safe-area-inset-top, 0px)); z-index: 60; width: auto; margin: 0; padding: 10px 16px; border: none; border-radius: 999px; background: var(--accent); color: #fff; font-size: 14px; font-weight: 600; box-shadow: 0 4px 14px rgba(0,0,0,0.25); white-space: nowrap; }
   /* 店のおすすめ・スタッフメモ・確認日（4ツール共通、2026-11-29） */
+  .featuredPick { margin: 0 0 14px; padding: 8px 8px 2px; border: 2px solid var(--accent); border-radius: 12px; }
+  .featuredPickHead { margin: 0 0 6px; font-weight: 700; color: var(--accent); font-size: 14px; }
+  .featuredPickHead small { display: block; margin-top: 2px; font-weight: normal; font-size: 12px; color: var(--ink-soft); }
   .featuredMark { display: inline-block; font-family: -apple-system, "Hiragino Kaku Gothic ProN", sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0; color: #fff; background: var(--accent); border-radius: 999px; padding: 1px 8px; margin-right: 6px; vertical-align: 2px; }
   .sideMark { display: inline-block; font-family: -apple-system, "Hiragino Kaku Gothic ProN", sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0; color: var(--ink-soft); background: transparent; border: 1px solid var(--border); border-radius: 4px; padding: 0 6px; margin-right: 6px; vertical-align: 2px; }
   .staffNote { margin-top: 8px; font-size: 12.5px; color: var(--ink-soft); border: 1px dashed var(--border); border-radius: 6px; padding: 5px 8px; }
@@ -421,7 +424,7 @@ try {
 
     <fieldset>
       <legend>店のおすすめ・スタッフメモ・確認日</legend>
-      <p class="muted">店のおすすめ：いま <b id="admFeaturedCount">0</b> 品。条件の一致度が同じとき、先に表示されます（カードに「店のおすすめ」の印が付きます）。</p>
+      <p class="muted">店のおすすめ：いま <b id="admFeaturedCount">0</b> 品。条件に全部合うとき、結果の上の「店のおすすめ」の枠に1品だけ出ます（一覧の並びは変わりません。カードにも「店のおすすめ」の印が付きます）。</p>
       <label class="admNoteField">対象商品<select id="admNoteTarget"></select></label>
       <label class="admNoteField"><input type="checkbox" id="admFeatured">店のおすすめにする</label>
       <label class="admNoteField">スタッフメモ（お客様向けの説明文には出ません。詳細画面でたたんで表示）<textarea id="admStaffNote" rows="3"></textarea></label>
@@ -797,7 +800,8 @@ function variantStandardDistance(entry) {
   return ml === null ? Infinity : Math.min(Math.abs(ml - 720), Math.abs(ml - 700));
 }
 // entries は並べ終えた順（一番合う品が先）。返すのは、まとめた後の並び（まとまりは最初の品の位置）。
-// 代表は一番合う品。compareCore で同点で、店のおすすめ（isFeatured）も同じなら 720ml・700ml に近い品。各件に variants（ほかの容量の品。容量の小さい順）を付ける
+// 代表は一番合う品。compareCore で同点なら、店のおすすめ（isFeatured）の品、それも同じなら 720ml・700ml に近い品。各件に variants（ほかの容量の品。容量の小さい順）を付ける
+// （2026-12-21：一覧を印で動かさなくなったので、おすすめの品が後ろにあっても代表にする。店のおすすめの枠が選べるように）
 function groupVolumeVariants(entries) {
   const groups = [];
   const byKey = new Map();
@@ -814,9 +818,9 @@ function groupVolumeVariants(entries) {
   return groups.map((g) => {
     const first = g.members[0];
     let best = first;
+    const better = (m, b) => (isFeatured(m.product) !== isFeatured(b.product) ? isFeatured(m.product) : variantStandardDistance(m) < variantStandardDistance(b));
     g.members.forEach((m) => {
-      if (m !== best && compareCore(m, first) === 0 && isFeatured(m.product) === isFeatured(first.product)
-        && variantStandardDistance(m) < variantStandardDistance(best)) best = m;
+      if (m !== best && compareCore(m, first) === 0 && better(m, best)) best = m;
     });
     const mlOf = (p) => rankNum(variantVolumeMl(productVolumeText(p)), Infinity);
     const variants = g.members.filter((m) => m !== best).map((m) => m.product).sort((a, b) => mlOf(a) - mlOf(b));
@@ -1007,7 +1011,7 @@ function rankProducts(products, criteria, topN, opts) {
     const tier = freeTextTier(p, criteria.freeText);
     if (tier > 0) out.push(rankEntry(p, criteria, tier, day));
   });
-  out.sort(compareScored); // 並べ方は共通ブロックの compareCore と、店のおすすめ・日替わり（compareScored）
+  out.sort(compareScored); // 並べ方は共通ブロックの compareCore と日替わり（compareScored）。店のおすすめでは動かさない
   return out.slice(0, topN);
 }
 
@@ -1051,12 +1055,18 @@ function orderHits(hits, mode) {
 // 店のおすすめ（シートの featured 列）。TRUE（真偽値）でも "true"（文字）でも印とみなす
 function isFeatured(p) { return !!p && (p.featured === true || String(p.featured).toLowerCase() === 'true'); }
 
-// 結果の並び（2026-12-11）：compareCore（並び・容量まとめの共通ブロック）→ 店のおすすめ → 日替わり
-// 店のおすすめで先に出すのは、条件に全部合う品で、名前などで当たった品だけ（一部だけ合う品・説明文だけの当たりの中では先に出さない。2026-12-20 第3弾）
+// 結果の並び（2026-12-11）：compareCore（並び・容量まとめの共通ブロック）→ 日替わり。店のおすすめは並びとは別の枠（2026-12-21）
+// 店のおすすめの枠に出せるのは、条件に全部合う品で、名前などで当たった品だけ（一部だけ合う品・説明文だけの当たりは出さない。2026-12-20 第3弾）
 // 条件を1つも選ばない（フリーワードだけ）ときは全部合う扱い（isFull と同じ考え方）
 function featuredFirst(e) { const full = (e && e.totalCriteria === 0) || rankNum(e && e.score, 0) === 1; return isFeatured(e && e.product) && full && rankNum(e.textTier, 1) === 1 ? 1 : 0; }
+// 一覧の並びは compareCore → 日替わりだけ。店のおすすめでは動かさない（2026-12-21 設計書 共通\docs\specs\2026-12-21-featured-pick-design.md）
+// （第3弾で印の品を先に出したら、定番が上位を埋めて個性のある品が押し出された。名前で探しても印の品が先に来るねじれもあった）
 function compareScored(a, b) {
-  return compareCore(a, b) || featuredFirst(b) - featuredFirst(a) || rankNum(a.daily, 0) - rankNum(b.daily, 0);
+  return compareCore(a, b) || rankNum(a.daily, 0) - rankNum(b.daily, 0);
+}
+// 一覧の上の「店のおすすめ」の枠に出す1品：並びの中で最初の featuredFirst の品。なければ null
+function pickFeatured(entries) {
+  return (entries || []).find((e) => featuredFirst(e) === 1) || null;
 }
 
 // 時期が変わると古くなる記述（限定・受賞・販売量No.1・〇年連続・唯一・新商品・リニューアル・〇年ヴィンテージ）。
@@ -2036,6 +2046,15 @@ function renderResultCard(entry, selected) {
   return productCardHtml(entry.product, { badge, selected, extra: (cardReasonHtml(entry) || '') + variantsLineHtml(entry) });
 }
 
+// 一覧の上の「店のおすすめ」の枠（2026-12-21）。一覧は印で動かさず、条件に全部合って名前などで当たった印の品を1品だけ別に出す。
+// 枠の品も一覧の合う位置にそのまま残す（「全部合う N件」の数と合わせるため）。当てはまる品がなければ出さない
+function featuredPickHtml(entries, selected) {
+  const e = pickFeatured(entries);
+  if (!e) return '';
+  return '<div class="featuredPick"><p class="featuredPickHead">店のおすすめ<small>条件に合う品から1品。下の一覧にも入っています</small></p>'
+    + renderResultCard(e, selected) + '</div>';
+}
+
 // 容量違いをまとめた品の「ほかの容量」（文字だけ。押すとカードと同じく詳細が開く）
 function variantsLineHtml(entry) {
   const vs = (entry && entry.variants) || [];
@@ -2143,7 +2162,7 @@ function runSearch(keepLimit) {
   const backorderHtml = rest > 0 ? '' : backorderSectionHtml(backorderHits.map((e) => renderResultCard(e, selected)).join(''), backorderHits.length);
   const guideHtml = zeroGuideHtml(criteria, fullCount); // 0件・全部合う品がないときの案内（2026-12-11）
   resultsEl.innerHTML = guideHtml + (top.length > 0
-    ? top.map((e) => renderResultCard(e, selected)).join('')
+    ? featuredPickHtml(ordered, selected) + top.map((e) => renderResultCard(e, selected)).join('')
       + (rest > 0 ? `<button type="button" id="resultsMoreButton" class="secondary" style="width:100%;">もっと見る（残り${rest}件）</button>` : '')
     : (backorderHits.length > 0
       ? '<p class="muted">店頭の商品には条件に合うものがありませんでした。</p>'
